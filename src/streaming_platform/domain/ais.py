@@ -67,14 +67,17 @@ class PositionReport:
     mmsi: Mmsi
     coordinate: Coordinate
     speed_over_ground: float  # nos (knots)
-    course_over_ground: float  # graus
+    # graus; None = rumo indisponivel. O AIS usa 360.0 como sentinela de "indisponivel"
+    # no wire format — o codec (application.aisstream_codec) traduz isso para None antes
+    # de construir o value object; aqui so o angulo real ou a ausencia dele sao validos.
+    course_over_ground: float | None
     nav_status: NavigationStatus
     timestamp: datetime
 
     def __post_init__(self) -> None:
         if self.speed_over_ground < 0.0:
             raise ValueError(f"SOG negativo: {self.speed_over_ground}")
-        if not 0.0 <= self.course_over_ground < 360.0:
+        if self.course_over_ground is not None and not 0.0 <= self.course_over_ground < 360.0:
             raise ValueError(f"COG fora de [0, 360): {self.course_over_ground}")
 
 

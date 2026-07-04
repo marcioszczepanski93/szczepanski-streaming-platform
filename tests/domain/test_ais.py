@@ -55,3 +55,14 @@ class TestPositionReport:
                 nav_status=NavigationStatus(0),
                 timestamp=NOW,
             )
+
+    def test_aceita_cog_none_como_rumo_indisponivel(self) -> None:
+        report = PositionReport(
+            mmsi=Mmsi(211234560),
+            coordinate=Coordinate(0.0, 0.0),
+            speed_over_ground=1.0,
+            course_over_ground=None,
+            nav_status=NavigationStatus(0),
+            timestamp=NOW,
+        )
+        assert report.course_over_ground is None
