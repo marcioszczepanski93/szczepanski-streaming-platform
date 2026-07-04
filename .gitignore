@@ -1,6 +1,11 @@
 # Secrets / local config
 .env
 
+# Documentos de trabalho locais (nao versionados no repo publico)
+/spec.md
+/CLAUDE.md
+/szczepanski-streaming-platform-design.md
+
 # Python
 __pycache__/
 *.py[cod]
