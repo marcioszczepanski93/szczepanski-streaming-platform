@@ -29,10 +29,15 @@ services:
     image: apache/spark:4.0.0
     command: ["/opt/spark/bin/spark-class", "org.apache.spark.deploy.master.Master"]
     ports:
-      - "8080:8080"  # Spark master UI
+      - "8081:8080"  # Spark master UI
       - "7077:7077"  # submit
     environment:
       SPARK_NO_DAEMONIZE: "true"
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:-http://minio:9000}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    volumes:
+      - spark-ivy-cache:/root/.ivy2
 
   spark-worker-1: &spark-worker
     image: apache/spark:4.0.0
@@ -42,6 +47,11 @@ services:
       SPARK_NO_DAEMONIZE: "true"
       SPARK_WORKER_CORES: "2"
       SPARK_WORKER_MEMORY: "2g"
+      MINIO_ENDPOINT: ${MINIO_ENDPOINT:-http://minio:9000}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+    volumes:
+      - spark-ivy-cache:/root/.ivy2
 
   spark-worker-2:
     <<: *spark-worker
@@ -58,6 +68,15 @@ services:
     volumes:
       - minio-data:/data
 
+  mc-init:
+    image: minio/mc:RELEASE.2025-04-08T15-39-49Z
+    depends_on: [minio]
+    entrypoint: >
+      /bin/sh -c "
+      until mc alias set local http://minio:9000 ${MINIO_ROOT_USER:-minioadmin} ${MINIO_ROOT_PASSWORD:-minioadmin}; do sleep 1; done;
+      mc mb --ignore-existing local/lakehouse;
+      "
+
   postgres:
     image: postgres:17
     ports:
@@ -73,3 +92,5 @@ volumes:
   kafka-data:
   minio-data:
   postgres-data:
+  spark-ivy-cache:
+

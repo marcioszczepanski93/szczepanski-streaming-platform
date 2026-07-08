@@ -14,6 +14,12 @@ dependencies = [
     "psycopg[binary]>=3.2",
     # Migrations de schema do serving.
     "alembic>=1.13",
+    # transformWithStateInPandas (silver, ADR 0007/0005): API arbitraria de estado do
+    # Spark 4 troca dados com o JVM via pandas/Arrow e state messages em protobuf/gRPC.
+    "pandas>=3.0.3",
+    "pyarrow>=24.0.0",
+    "protobuf>=7.35.1",
+    "grpcio>=1.81.1",
 ]
 
 [project.optional-dependencies]
@@ -51,7 +57,7 @@ files = ["src", "tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra"
+addopts = "-ra -m 'not integration'"
 asyncio_mode = "auto"
 markers = [
     "integration: testes que exigem infra (Kafka, Spark, MinIO, Postgres); fora do loop rapido",
