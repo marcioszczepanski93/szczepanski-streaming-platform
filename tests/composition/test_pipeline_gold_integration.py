@@ -21,7 +21,11 @@ from streaming_platform.domain.ais import Coordinate, Mmsi, NavigationStatus, Po
 
 pytestmark = pytest.mark.integration
 
-_WINDOW_TIMESTAMP = datetime(2026, 7, 3, 12, 0, 0)
+# Timestamp corrente (nao fixo): o watermark do gold avanca com o eventTimestamp mais
+# recente visto no silver inteiro (stream-from-timestamp=0); com ingestion real rodando,
+# um timestamp fixo no passado fica "atrasado demais" assim que dado real mais novo
+# aparece no mesmo micro-batch, e a linha da janela e descartada pelo watermark.
+_WINDOW_TIMESTAMP = datetime.now()
 
 
 def _random_zone_coordinate(grid_degrees: float) -> Coordinate:
@@ -66,7 +70,7 @@ def test_merge_into_atualiza_janela_em_vez_de_duplicar() -> None:
     _produce(producer, topic, _make_position(first_mmsi, 5.0, zone_coordinate))
     pipeline.main(run_once=True)
 
-    spark = pipeline._build_spark_session()
+    spark = pipeline._build_spark_session(cache_enabled=False)
     zone_lat = round(grid_degrees * (zone_coordinate.latitude // grid_degrees), 6)
     zone_lon = round(grid_degrees * (zone_coordinate.longitude // grid_degrees), 6)
     where = f"ABS(zone_latitude - {zone_lat}) < 1e-6 AND ABS(zone_longitude - {zone_lon}) < 1e-6"

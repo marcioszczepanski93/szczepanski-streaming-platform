@@ -52,7 +52,7 @@ def test_pipeline_roteia_valido_e_malformado_para_as_tabelas_certas() -> None:
 
     pipeline.main(run_once=True)
 
-    spark = pipeline._build_spark_session()
+    spark = pipeline._build_spark_session(cache_enabled=False)
     bronze_count = spark.sql(
         f"SELECT * FROM {bronze_table} WHERE payload LIKE '%{run_id}%'"
     ).count()

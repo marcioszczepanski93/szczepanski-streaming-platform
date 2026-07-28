@@ -18,40 +18,66 @@ hexagonal, ADR 0009).
   reemite o mesmo `(janela, zona)` conforme mais dados chegam dentro do watermark; o
   sink faz `MERGE INTO` (upsert por chave), nao `append`, para nao duplicar a linha da
   janela a cada micro-batch.
+- **Deteccao (stateful)**: le o silver Iceberg como streaming source e mantem, por MMSI,
+  um timer nativo (`transformWithStateInPandas`, ADR 0005/0006) renovado a cada
+  `PositionReport` que qualifica como "vigiado" (`domain.detection.should_watch`); se o
+  timer expira sem novo sinal, `domain.detection.evaluate_silence` decide se emite
+  `DarkShipAlert` (nucleo puro, ADR 0009). Alertas vao para `PostgresAlertSink`
+  (`adapters/postgres_sink.py`), upsert idempotente por `(mmsi, last_seen_at)`
+  (ADR 0008).
+- **Sink de estado corrente**: le o mesmo silver Iceberg e faz upsert por MMSI em
+  `vessel_current_state` via `PostgresVesselStateSink` — nao precisa de estado Spark, so
+  ordenar o micro-batch por `event_timestamp` para o upsert final refletir o mais
+  recente.
 
-A deteccao stateful de navio no escuro fica para a fatia seguinte (spec.md secao 6;
-ADRs 0005/0006/0008). "Aproximacoes de porto" (tambem spec.md secao 6) fica fora do
-gold ate existir um dataset de portos brasileiros (ver ADR 0010).
+"Aproximacoes de porto" (spec.md secao 6) fica fora do gold ate existir um dataset de
+portos brasileiros (ver ADR 0010).
 """
 
 from __future__ import annotations
 
 import json
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal
 
 import pandas as pd
+import psycopg
 from pyspark.sql import SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.streaming.stateful_processor import StatefulProcessor, StatefulProcessorHandle
 from pyspark.sql.types import DoubleType, StructField, StructType
 
+from streaming_platform.adapters.postgres_sink import PostgresAlertSink, PostgresVesselStateSink
 from streaming_platform.application.bronze_codec import (
     BronzeParseError,
     parse_kafka_value,
     parse_position_report,
     parse_vessel_identity,
 )
-from streaming_platform.domain.ais import Coordinate, Mmsi, VesselIdentity
+from streaming_platform.domain.ais import (
+    Coordinate,
+    Mmsi,
+    NavigationStatus,
+    PositionReport,
+    VesselIdentity,
+)
+from streaming_platform.domain.coverage import BoundingBox
+from streaming_platform.domain.detection import (
+    DarkShipAlert,
+    DetectionConfig,
+    evaluate_silence,
+    should_watch,
+)
 from streaming_platform.domain.enrichment import enrich_position
+from streaming_platform.domain.vessel import VesselState
 from streaming_platform.domain.zone import zone_for
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from pyspark.sql import DataFrame
-    from pyspark.sql.streaming.stateful_processor import TimerValues
+    from pyspark.sql.streaming.stateful_processor import ExpiredTimerInfo, TimerValues
 
 _ICEBERG_PACKAGE = "org.apache.iceberg:iceberg-spark-runtime-4.0_2.13:1.10.2"
 _HADOOP_AWS_PACKAGE = "org.apache.hadoop:hadoop-aws:3.4.1"
@@ -71,11 +97,26 @@ _ZONE_STRUCT_SCHEMA = StructType(
     ]
 )
 
+_DETECTION_STATE_SCHEMA = (
+    "latitude DOUBLE, longitude DOUBLE, speed_over_ground DOUBLE, nav_status_code INT, "
+    "event_timestamp TIMESTAMP"
+)
+_ALERT_OUTPUT_SCHEMA = (
+    "mmsi BIGINT, last_latitude DOUBLE, last_longitude DOUBLE, last_seen_at TIMESTAMP, "
+    "detected_at TIMESTAMP"
+)
 
-def _build_spark_session() -> SparkSession:
+
+def _build_spark_session(*, cache_enabled: bool = True) -> SparkSession:
     """Configura o catalogo Iceberg tipo `hadoop` (sem servico de catalogo adicional) e o
     acesso S3A ao MinIO, tudo a partir de env vars — nenhum catalogo Iceberg existia no
     repo antes desta fatia.
+
+    `cache_enabled=True` por padrao (producao continua): evita recarregar metadata do
+    catalogo do MinIO a cada micro-batch. Os testes de integracao passam
+    `cache_enabled=False` porque reaproveitam a mesma SparkSession (via `getOrCreate()`)
+    tanto para escrever quanto para ler logo em seguida, cenario em que o cache poderia
+    mascarar o commit mais recente.
     """
     catalog_name = os.environ.get("ICEBERG_CATALOG_NAME", "local")
     warehouse = os.environ["ICEBERG_WAREHOUSE"]
@@ -98,10 +139,10 @@ def _build_spark_session() -> SparkSession:
         .config(f"spark.sql.catalog.{catalog_name}", "org.apache.iceberg.spark.SparkCatalog")
         .config(f"spark.sql.catalog.{catalog_name}.type", "hadoop")
         .config(f"spark.sql.catalog.{catalog_name}.warehouse", warehouse)
-        # Cache do catalogo Iceberg desabilitado: sem isso, uma leitura logo apos escrita na
-        # mesma sessao pode enxergar o Table cacheado antes do commit (visto no teste de
-        # integracao, que le a tabela imediatamente depois do foreachBatch escrever nela).
-        .config(f"spark.sql.catalog.{catalog_name}.cache-enabled", "false")
+        .config(
+            f"spark.sql.catalog.{catalog_name}.cache-enabled",
+            "true" if cache_enabled else "false",
+        )
         .config("spark.hadoop.fs.s3a.endpoint", minio_endpoint)
         .config("spark.hadoop.fs.s3a.access.key", minio_user)
         .config("spark.hadoop.fs.s3a.secret.key", minio_password)
@@ -348,6 +389,99 @@ def _silver_row(mmsi: int, state: Any, kafka_timestamp: datetime) -> dict[str, o
     }
 
 
+class _DarkShipDetectionProcessor(StatefulProcessor):
+    """`StatefulProcessor` casca: guarda so o ultimo `PositionReport` "vigiado" por MMSI e
+    um timer nativo de silencio, delegando toda a decisao a `domain.detection`
+    (`should_watch`/`evaluate_silence`, ADR 0006/0009).
+    """
+
+    def __init__(self, config: DetectionConfig, silence_timeout_ms: int) -> None:
+        self._config = config
+        self._silence_timeout_ms = silence_timeout_ms
+
+    def init(self, handle: StatefulProcessorHandle) -> None:
+        self._handle = handle
+        self._last_watched_state = handle.getValueState("last_watched", _DETECTION_STATE_SCHEMA)
+
+    def handleInputRows(
+        self, key: Any, rows: Iterator[pd.DataFrame], timerValues: TimerValues
+    ) -> Iterator[pd.DataFrame]:
+        (mmsi,) = key
+        for pdf in rows:
+            for row in pdf.itertuples(index=False):
+                report = _position_report_from_silver_row(mmsi, row)
+                if should_watch(report, self._config):
+                    self._last_watched_state.update(_detection_state_values(report))
+                    self._handle.registerTimer(
+                        timerValues.getCurrentProcessingTimeInMs() + self._silence_timeout_ms
+                    )
+        return iter(())
+
+    def handleExpiredTimer(
+        self, key: Any, timerValues: TimerValues, expiredTimerInfo: ExpiredTimerInfo
+    ) -> Iterator[pd.DataFrame]:
+        (mmsi,) = key
+        if not self._last_watched_state.exists():
+            return iter(())
+        # `exists()` verdadeiro garante `get()` nao-None; assinatura da lib e Optional
+        # porque cobre o caso sem estado, ja tratado acima.
+        last_report = _position_report_from_state(mmsi, self._last_watched_state.get())  # type: ignore[arg-type]
+        self._last_watched_state.clear()
+        expired_at = datetime.fromtimestamp(expiredTimerInfo.getExpiryTimeInMs() / 1000)
+        alert = evaluate_silence(last_report, expired_at, self._config)
+        if alert is None:
+            return iter(())
+        return iter([pd.DataFrame([_alert_row(alert)])])
+
+    def close(self) -> None:
+        pass
+
+
+def _position_report_from_silver_row(mmsi: int, row: Any) -> PositionReport:
+    return PositionReport(
+        mmsi=Mmsi(mmsi),
+        coordinate=Coordinate(latitude=row.latitude, longitude=row.longitude),
+        speed_over_ground=row.speed_over_ground,
+        course_over_ground=None,
+        nav_status=NavigationStatus(row.nav_status_code),
+        timestamp=row.event_timestamp.to_pydatetime(),
+    )
+
+
+def _position_report_from_state(
+    mmsi: int, state_values: tuple[float, float, float, int, datetime]
+) -> PositionReport:
+    latitude, longitude, speed_over_ground, nav_status_code, event_timestamp = state_values
+    return PositionReport(
+        mmsi=Mmsi(mmsi),
+        coordinate=Coordinate(latitude=latitude, longitude=longitude),
+        speed_over_ground=speed_over_ground,
+        course_over_ground=None,
+        nav_status=NavigationStatus(nav_status_code),
+        timestamp=event_timestamp,
+    )
+
+
+def _detection_state_values(report: PositionReport) -> tuple[float, float, float, int, datetime]:
+    return (
+        report.coordinate.latitude,
+        report.coordinate.longitude,
+        report.speed_over_ground,
+        report.nav_status.code,
+        report.timestamp,
+    )
+
+
+def _alert_row(alert: DarkShipAlert) -> dict[str, object]:
+    return {
+        "mmsi": alert.mmsi.value,
+        "last_latitude": alert.last_coordinate.latitude,
+        "last_longitude": alert.last_coordinate.longitude,
+        "last_seen_at": alert.last_seen_at,
+        "detected_at": alert.detected_at,
+    }
+
+
 def _build_silver_query(
     spark: SparkSession,
     bronze_table: str,
@@ -481,6 +615,110 @@ def _build_gold_query(
     return writer.start()
 
 
+def _process_state_sink_batch(batch_df: DataFrame, _batch_id: int, postgres_dsn: str) -> None:
+    """Ordena o micro-batch por `event_timestamp` antes do upsert: garante que, se o
+    mesmo MMSI aparecer mais de uma vez no mesmo batch, o upsert final em
+    `vessel_current_state` reflete a posicao mais recente (ADR 0008).
+    """
+    rows = batch_df.orderBy("event_timestamp").toLocalIterator()
+    states: list[VesselState] = []
+    for row in rows:
+        identity = (
+            VesselIdentity(
+                mmsi=Mmsi(row.mmsi), imo=row.imo, name=row.vessel_name, ship_type=row.ship_type
+            )
+            if row.has_identity
+            else None
+        )
+        report = PositionReport(
+            mmsi=Mmsi(row.mmsi),
+            coordinate=Coordinate(latitude=row.latitude, longitude=row.longitude),
+            speed_over_ground=row.speed_over_ground,
+            course_over_ground=row.course_over_ground,
+            nav_status=NavigationStatus(row.nav_status_code),
+            timestamp=row.event_timestamp,
+        )
+        states.append(VesselState(last_report=report, identity=identity))
+
+    with psycopg.connect(postgres_dsn) as connection:
+        PostgresVesselStateSink(connection).upsert_many(states)
+
+
+def _build_state_sink_query(
+    spark: SparkSession,
+    silver_table: str,
+    checkpoint_location: str,
+    postgres_dsn: str,
+    *,
+    run_once: bool,
+) -> Any:
+    """Le o silver Iceberg como streaming source e materializa `vessel_current_state` no
+    PostgreSQL (upsert por MMSI, ADR 0008) — nao precisa de estado Spark, so ordenacao
+    dentro do micro-batch.
+    """
+    silver_stream = (
+        spark.readStream.format("iceberg").option("stream-from-timestamp", "0").load(silver_table)
+    )
+
+    writer = silver_stream.writeStream.foreachBatch(
+        lambda batch_df, batch_id: _process_state_sink_batch(batch_df, batch_id, postgres_dsn)
+    ).option("checkpointLocation", checkpoint_location)
+
+    if run_once:
+        writer = writer.trigger(availableNow=True)
+
+    return writer.start()
+
+
+def _process_alert_batch(batch_df: DataFrame, _batch_id: int, postgres_dsn: str) -> None:
+    alerts = [
+        DarkShipAlert(
+            mmsi=Mmsi(row.mmsi),
+            last_coordinate=Coordinate(latitude=row.last_latitude, longitude=row.last_longitude),
+            last_seen_at=row.last_seen_at,
+            detected_at=row.detected_at,
+        )
+        for row in batch_df.toLocalIterator()
+    ]
+    with psycopg.connect(postgres_dsn) as connection:
+        PostgresAlertSink(connection).upsert_many(alerts)
+
+
+def _build_detection_query(
+    spark: SparkSession,
+    silver_table: str,
+    checkpoint_location: str,
+    detection_config: DetectionConfig,
+    silence_timeout_ms: int,
+    postgres_dsn: str,
+    *,
+    run_once: bool,
+) -> Any:
+    """Le o silver Iceberg como streaming source e vigia cada MMSI via
+    `_DarkShipDetectionProcessor` (timer nativo, ADR 0005/0006); alertas emitidos vao
+    para `dark_ship_alerts` via `PostgresAlertSink` (ADR 0008).
+    """
+    silver_stream = (
+        spark.readStream.format("iceberg").option("stream-from-timestamp", "0").load(silver_table)
+    )
+
+    alerts = silver_stream.groupBy("mmsi").transformWithStateInPandas(
+        statefulProcessor=_DarkShipDetectionProcessor(detection_config, silence_timeout_ms),
+        outputStructType=_ALERT_OUTPUT_SCHEMA,
+        outputMode="Update",
+        timeMode="ProcessingTime",
+    )
+
+    writer = alerts.writeStream.foreachBatch(
+        lambda batch_df, batch_id: _process_alert_batch(batch_df, batch_id, postgres_dsn)
+    ).option("checkpointLocation", checkpoint_location)
+
+    if run_once:
+        writer = writer.trigger(availableNow=True)
+
+    return writer.start()
+
+
 def _build_bronze_query(
     spark: SparkSession,
     bootstrap_servers: str,
@@ -518,12 +756,17 @@ def _build_bronze_query(
     return writer.start()
 
 
+def _bounding_box_from_env(value: str) -> BoundingBox:
+    min_lat, min_lon, max_lat, max_lon = (float(part) for part in value.split(","))
+    return BoundingBox(min_lat, min_lon, max_lat, max_lon)
+
+
 def main(*, run_once: bool = False) -> None:
     """`run_once=True` usa trigger `availableNow` (finito) em vez do trigger continuo
     padrao — usado pelo teste de integracao para nao bloquear indefinidamente. Nesse modo,
     cada estagio roda ate o fim antes do proximo iniciar (cada um le o anterior como
     streaming source Iceberg, entao precisa do commit anterior ja visivel); no modo
-    continuo as tres queries rodam juntas na mesma `SparkSession` (`awaitAnyTermination`).
+    continuo todas as queries rodam juntas na mesma `SparkSession` (`awaitAnyTermination`).
     """
     bootstrap_servers = os.environ["KAFKA_BOOTSTRAP_SERVERS"]
     topic = os.environ["KAFKA_TOPIC_AIS"]
@@ -534,12 +777,23 @@ def main(*, run_once: bool = False) -> None:
     bronze_checkpoint = os.environ["SPARK_CHECKPOINT_LOCATION"]
     silver_checkpoint = os.environ["SILVER_CHECKPOINT_LOCATION"]
     gold_checkpoint = os.environ["GOLD_CHECKPOINT_LOCATION"]
+    detection_checkpoint = os.environ["DETECTION_CHECKPOINT_LOCATION"]
+    state_sink_checkpoint = os.environ["STATE_SINK_CHECKPOINT_LOCATION"]
     identity_state_ttl_ms = (
         int(os.environ.get("SILVER_IDENTITY_STATE_TTL_MINUTES", "43200")) * 60 * 1000
     )
     gold_window_minutes = int(os.environ.get("GOLD_WINDOW_MINUTES", "5"))
     gold_watermark_minutes = int(os.environ.get("GOLD_WATERMARK_MINUTES", "10"))
     zone_grid_degrees = float(os.environ.get("ZONE_GRID_DEGREES", "0.1"))
+    postgres_dsn = os.environ["POSTGRES_DSN"]
+    detection_config = DetectionConfig(
+        coverage=_bounding_box_from_env(os.environ["AIS_BOUNDING_BOX"]),
+        min_speed_knots=float(os.environ.get("DETECTION_MIN_SPEED_KNOTS", "1.0")),
+        silence_timeout=timedelta(
+            minutes=float(os.environ.get("DETECTION_SILENCE_TIMEOUT_MINUTES", "15"))
+        ),
+    )
+    silence_timeout_ms = int(detection_config.silence_timeout.total_seconds() * 1000)
 
     spark = _build_spark_session()
     _ensure_bronze_tables(spark, bronze_table, dead_letter_table)
@@ -578,6 +832,24 @@ def main(*, run_once: bool = False) -> None:
             run_once=True,
         )
         gold_query.awaitTermination()
+        state_sink_query = _build_state_sink_query(
+            spark,
+            silver_table,
+            state_sink_checkpoint,
+            postgres_dsn,
+            run_once=True,
+        )
+        state_sink_query.awaitTermination()
+        detection_query = _build_detection_query(
+            spark,
+            silver_table,
+            detection_checkpoint,
+            detection_config,
+            silence_timeout_ms,
+            postgres_dsn,
+            run_once=True,
+        )
+        detection_query.awaitTermination()
     else:
         _build_silver_query(
             spark,
@@ -595,6 +867,22 @@ def main(*, run_once: bool = False) -> None:
             gold_window_minutes,
             gold_watermark_minutes,
             zone_grid_degrees,
+            run_once=False,
+        )
+        _build_state_sink_query(
+            spark,
+            silver_table,
+            state_sink_checkpoint,
+            postgres_dsn,
+            run_once=False,
+        )
+        _build_detection_query(
+            spark,
+            silver_table,
+            detection_checkpoint,
+            detection_config,
+            silence_timeout_ms,
+            postgres_dsn,
             run_once=False,
         )
         spark.streams.awaitAnyTermination()

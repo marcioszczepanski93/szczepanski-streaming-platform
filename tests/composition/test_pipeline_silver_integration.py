@@ -58,7 +58,7 @@ def test_posicao_antes_e_depois_da_estatica_reflete_enriquecimento() -> None:
 
     pipeline.main(run_once=True)
 
-    spark = pipeline._build_spark_session()
+    spark = pipeline._build_spark_session(cache_enabled=False)
     rows = spark.sql(
         f"SELECT * FROM {silver_table} WHERE mmsi = {mmsi} ORDER BY speed_over_ground"
     ).collect()
