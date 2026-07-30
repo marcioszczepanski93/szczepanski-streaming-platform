@@ -321,6 +321,16 @@ def _process_bronze_batch(
         ).writeTo(dead_letter_table).append()
 
 
+def _sorted_within_batch(rows: Iterator[pd.DataFrame], by: str) -> Iterator[pd.DataFrame]:
+    """Concatena os `pdf`s recebidos no micro-batch e ordena pela coluna `by` (proxy de
+    ordem de chegada no Kafka) antes de expor ao processor: ver comentario em
+    `_IdentityEnrichmentProcessor.handleInputRows`."""
+    combined = pd.concat(list(rows), ignore_index=True)
+    if combined.empty:
+        return
+    yield combined.sort_values(by, kind="stable")
+
+
 class _IdentityEnrichmentProcessor(StatefulProcessor):
     """`StatefulProcessor` casca: guarda so a `VesselIdentity` corrente por MMSI (com TTL)
     e delega toda a transicao a `domain.enrichment.enrich_position` (ADR 0007/0009). Sem
@@ -341,7 +351,12 @@ class _IdentityEnrichmentProcessor(StatefulProcessor):
         (mmsi,) = key
         output_rows: list[dict[str, object]] = []
 
-        for pdf in rows:
+        # Ordenar aqui, em vez de no plano do streaming DataFrame: `sort`/`sortWithinPartitions`
+        # nao sao suportados em DataFrames de streaming fora do modo Complete (AnalysisException),
+        # e o shuffle interno do `groupBy` nao preserva a ordem de chegada no Kafka. Sem isto,
+        # mensagens do mesmo MMSI podem chegar ao processador fora de ordem (mesmo vindo da
+        # mesma partition, onde o Kafka garante ordem), corrompendo o enriquecimento (ADR 0007).
+        for pdf in _sorted_within_batch(rows, by="kafka_offset"):
             for row in pdf.itertuples(index=False):
                 raw = json.loads(row.payload)
                 if row.kind == "VesselIdentity":
@@ -407,7 +422,10 @@ class _DarkShipDetectionProcessor(StatefulProcessor):
         self, key: Any, rows: Iterator[pd.DataFrame], timerValues: TimerValues
     ) -> Iterator[pd.DataFrame]:
         (mmsi,) = key
-        for pdf in rows:
+        # Mesmo motivo do `_IdentityEnrichmentProcessor`: sem ordenar, o "ultimo report
+        # vigiado" guardado no state pode nao ser de fato o mais recente por ordem de
+        # chegada no Kafka.
+        for pdf in _sorted_within_batch(rows, by="kafka_timestamp"):
             for row in pdf.itertuples(index=False):
                 report = _position_report_from_silver_row(mmsi, row)
                 if should_watch(report, self._config):
@@ -715,6 +733,13 @@ def _build_detection_query(
 
     if run_once:
         writer = writer.trigger(availableNow=True)
+    else:
+        # Trigger `ProcessingTime` explicito (em vez do padrao implicito "o mais rapido
+        # possivel"): so com um intervalo explicito o Spark agenda de forma confiavel os
+        # micro-batches "sem dados novos" que reavaliam os timers `ProcessingTime`
+        # registrados em `_DarkShipDetectionProcessor` — sem isto, um MMSI vigiado que
+        # fica em silencio nunca dispara alerta na ausencia de novas posicoes no Kafka.
+        writer = writer.trigger(processingTime="5 seconds")
 
     return writer.start()
 

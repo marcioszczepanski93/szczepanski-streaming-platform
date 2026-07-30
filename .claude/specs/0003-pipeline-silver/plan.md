@@ -88,8 +88,6 @@ seguir, igual fizemos no bronze.
 - `.env.example` — adicionar `SILVER_TABLE=local.silver.vessel_position`,
   `SILVER_CHECKPOINT_LOCATION=s3a://lakehouse/checkpoints/silver`,
   `SILVER_IDENTITY_STATE_TTL_MINUTES` (TTL do estado de identidade).
-- `spec.md` §11 — atualizar apos tudo verde.
-
 ## Ordem de execucao
 
 1. `bronze_codec.py`: expor `parse_position_report`/`parse_vessel_identity` + testes —
@@ -101,7 +99,22 @@ seguir, igual fizemos no bronze.
    trigger `availableNow=True` manual antes do teste de integracao.
 6. Teste de integracao ponta a ponta (posicao antes e depois da estatica do mesmo MMSI).
 7. Definition of Done completa (ruff, mypy --strict, pytest, lint-imports).
-8. Atualizar `spec.md` §11.
+
+## Notas de ambiente descobertas durante a implementacao
+
+- `transformWithStateInPandas` exigiu tres dependencias novas via `uv add`:
+  `pandas`, `pyarrow`, `protobuf`/`grpcio` — a API arbitraria de estado do Spark 4
+  troca dados com a JVM via pandas/Arrow e state messages em protobuf/gRPC, nao
+  tem como evitar. Tambem exige
+  `spark.sql.streaming.stateStore.providerClass=...RocksDBStateStoreProvider`
+  (o provider default em memoria nao suporta a API v2 de estado usada por
+  `transformWithStateInPandas`).
+- `local.bronze.ais_raw` como streaming source usa
+  `.option("stream-from-timestamp", "0")` para processar o historico completo da
+  tabela na primeira execucao (equivalente a `startingOffsets=earliest` do
+  bronze); sem essa opcao o Iceberg comeca a ler so a partir do snapshot corrente
+  no momento em que a query inicia. [[0004-pipeline-gold]] usa a mesma opcao
+  lendo o silver.
 
 ## Verificacao
 

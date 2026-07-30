@@ -27,11 +27,9 @@ testavel; Spark/Kafka/Iceberg/WebSocket como adapters).
 
 ## Documentacao
 
-- [`spec.md`](spec.md) — escopo, componentes, contratos de dados e criterios de aceite.
+
 - [`docs/adr/`](docs/adr/) — decisoes de arquitetura (Kappa, Iceberg, heuristica de escuro,
   exactly-once, hexagonal sobre Spark, ...).
-- [`szczepanski-streaming-platform-design.md`](szczepanski-streaming-platform-design.md) —
-  documento de design (narrativa e justificativa).
 
 ## Desenvolvimento
 
@@ -53,6 +51,7 @@ docker compose up -d         # Kafka KRaft, Spark (master + 2 workers), MinIO, P
 
 ## Estado
 
-Scaffold + nucleo de dominio testado (heuristica de navio no escuro). Ingestao, pipeline
-Spark e adapters de infra sao os proximos incrementos do MVP — ver
-[`spec.md`](spec.md) secao 9 (faseamento).
+Ingestao (WebSocket -> Kafka) e o pipeline Spark completo (bronze/silver/gold)
+implementados e testados. Deteccao stateful de navio no escuro e sink PostgreSQL
+em andamento — ver [`.claude/specs/README.md`](.claude/specs/README.md) para o
+status por fatia e o roadmap das proximas fases (dbt, Airflow, FastAPI + mapa).

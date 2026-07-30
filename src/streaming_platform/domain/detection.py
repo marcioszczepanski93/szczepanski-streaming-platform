@@ -23,8 +23,8 @@ class DetectionConfig:
     silence_timeout: timedelta
 
     def __post_init__(self) -> None:
-        if self.min_speed_knots < 0.0:
-            raise ValueError(f"min_speed_knots negativo: {self.min_speed_knots}")
+        if not self.min_speed_knots >= 0.0:
+            raise ValueError(f"min_speed_knots invalido (negativo ou NaN): {self.min_speed_knots}")
         if self.silence_timeout <= timedelta(0):
             raise ValueError(f"silence_timeout deve ser positivo: {self.silence_timeout}")
 

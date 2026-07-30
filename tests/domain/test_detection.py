@@ -60,3 +60,17 @@ class TestDetectionConfig:
                 min_speed_knots=1.0,
                 silence_timeout=timedelta(0),
             )
+
+    def test_min_speed_knots_nan_e_rejeitado(self) -> None:
+        from math import nan
+
+        from streaming_platform.domain.coverage import BoundingBox
+        from streaming_platform.domain.detection import DetectionConfig
+
+        # NaN < 0.0 e False em Python; uma checagem ingenua deixaria passar.
+        with pytest.raises(ValueError, match="min_speed_knots"):
+            DetectionConfig(
+                coverage=BoundingBox(-34.0, -54.0, -5.0, -32.0),
+                min_speed_knots=nan,
+                silence_timeout=timedelta(minutes=15),
+            )

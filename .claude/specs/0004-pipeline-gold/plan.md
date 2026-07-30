@@ -15,7 +15,7 @@ como pendencia futura (ver ADR 0010).
 
 ## Decisoes de design
 
-- **Zona geografica = grade lat/lon arredondada** ([ADR 0010](../adr/0010-zona-como-grade-geografica.md)),
+- **Zona geografica = grade lat/lon arredondada** ([ADR 0010](../../../docs/adr/0010-zona-como-grade-geografica.md)),
   nao poligono real nem zona unica. `domain/zone.py::zone_for` e puro, testavel sem Spark.
 - **Uma unica tabela/job gold** combinando as duas metricas (densidade + velocidade
   media), nao dois pipelines separados: ambas agregam por `(janela, zona)` a partir do
@@ -77,9 +77,6 @@ zone_longitude)`.
 - `.env.example` — adicionar `GOLD_TABLE=local.gold.traffic_metrics`,
   `GOLD_CHECKPOINT_LOCATION=s3a://lakehouse/checkpoints/gold`,
   `GOLD_WINDOW_MINUTES=5`, `GOLD_WATERMARK_MINUTES=10`, `ZONE_GRID_DEGREES=0.1`.
-- `spec.md` §11 — atualizar apos tudo verde; registrar "aproximacoes de porto" como
-  pendencia explicita (depende de dataset de portos).
-
 ## Ordem de execucao
 
 1. `domain/zone.py` + testes — validar sem Spark.
@@ -91,7 +88,20 @@ zone_longitude)`.
 5. Cablear no `main()` (bronze + silver + gold rodando juntos).
 6. Teste de integracao ponta a ponta (agregacao correta + upsert nao duplica).
 7. Definition of Done completa (ruff, mypy --strict, pytest, lint-imports).
-8. Atualizar `spec.md` §11.
+
+## Notas de ambiente descobertas durante a implementacao
+
+- `F.countDistinct` nao e suportado em agregacao de streaming DataFrame
+  (`AnalysisException: Distinct aggregations are not supported on streaming
+  DataFrames/Datasets`) — trocado por `F.approx_count_distinct` (HyperLogLog),
+  praticamente exato para a cardinalidade tipica de MMSIs por janela/zona.
+  Descoberto so em teste de integracao real (mypy/testes unitarios nao pegam,
+  pois a restricao e de planejamento de execucao do Spark, nao de tipos).
+- O teste de integracao usa **zona geografica aleatoria por execucao**
+  (deslocamento em multiplos da propria grade a partir de uma coordenada base),
+  nao uma zona fixa: o gold agrega o silver inteiro a cada run
+  (`stream-from-timestamp=0`), entao uma zona/janela fixa acumularia contagem de
+  execucoes anteriores do mesmo teste.
 
 ## Verificacao
 

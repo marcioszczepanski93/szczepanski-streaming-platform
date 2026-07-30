@@ -13,6 +13,7 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 .pytest_cache/
+.import_linter_cache/
 *.egg-info/
 .coverage
 htmlcov/
@@ -25,3 +26,6 @@ logs/
 
 # Local infra volumes
 data/
+
+# Editor
+.vscode/

@@ -77,8 +77,6 @@ colunas tipadas; isso é trabalho da silver), `kafka_partition`, `kafka_offset`,
 - `.env.example` — adicionar `ICEBERG_CATALOG_NAME=local`, `ICEBERG_CATALOG_TYPE=hadoop`,
   `BRONZE_TABLE=local.bronze.ais_raw`, `BRONZE_DEAD_LETTER_TABLE=local.bronze.ais_dead_letter`,
   `SPARK_CHECKPOINT_LOCATION=s3a://lakehouse/checkpoints/bronze`.
-- `spec.md` §11 — atualizar "Feito"/"Pendente" ao final, quando tudo estiver verde.
-
 Nenhuma mudança no contrato do `import-linter`: `bronze_codec.py` fica em `application/`
 e só importa `domain.ais`; `pipeline.py` fica em `composition/` e pode importar pyspark
 livremente (já permitido pela regra de camadas).
@@ -93,7 +91,23 @@ livremente (já permitido pela regra de camadas).
 4. `_process_bronze_batch` + `main()` completo.
 5. Teste de integração ponta a ponta.
 6. Rodar a Definition of Done completa (ruff, mypy --strict, pytest, lint-imports).
-7. Atualizar `spec.md` §11.
+
+## Notas de ambiente descobertas durante a implementação
+
+- **Java 17 obrigatório** (não o JDK mais recente do host): Hadoop 3.4.x não é
+  compatível com Java 26 (API `Subject.getSubject` removida).
+- `spark.jars.packages` fixa `hadoop-aws:3.4.1` (não `3.4.0`) para casar com
+  `hadoop-client-api`/`hadoop-client-runtime:3.4.1` puxados transitivamente por
+  `spark-sql-kafka-0-10`; versões divergentes quebram a leitura vetorizada do
+  Parquet (`NoSuchMethodError` em `VectoredReadUtils`).
+- `iceberg-spark-runtime-4.0_2.13` fixado em `1.10.2` (a versão `1.9.1` do design
+  original não existe no Maven Central para o build Scala 2.13/Spark 4.0).
+- `spark.sql.catalog.local.cache-enabled=false`: sem isso, uma leitura logo após
+  escrita na mesma `SparkSession` pode ver o `Table` do catálogo Iceberg cacheado
+  antes do commit (reproduzido no teste de integração, que lê a tabela
+  imediatamente depois do `foreachBatch` escrever nela). Virou parâmetro
+  configurável em [[0006-postgres-sink]] (`cache_enabled: bool = True` por
+  padrão em produção).
 
 ## Verificação
 

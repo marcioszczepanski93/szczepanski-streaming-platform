@@ -17,6 +17,7 @@ import json
 import os
 import random
 import time
+import uuid
 from datetime import datetime, timedelta
 
 import psycopg
@@ -59,27 +60,35 @@ def test_navio_vigiado_que_silencia_gera_alerta() -> None:
     )
     producer.flush(timeout=10)
 
-    # bronze -> silver: a posicao precisa estar no silver antes da deteccao le-lo.
+    # bronze -> silver: a posicao precisa estar no silver antes da deteccao le-lo. Nota:
+    # `main()` roda o pipeline inteiro (inclusive deteccao) com a config de producao
+    # (DETECTION_SILENCE_TIMEOUT_MINUTES, tipicamente 15min) sobre o checkpoint padrao —
+    # isso registra um timer de producao, nao o `_SILENCE_TIMEOUT_MS` deste teste. A query
+    # manual abaixo usa um checkpoint proprio (nao o `DETECTION_CHECKPOINT_LOCATION`
+    # padrao) exatamente para nao herdar esse estado/timer com o timeout errado.
     pipeline.main(run_once=True)
 
     spark = pipeline._build_spark_session(cache_enabled=False)
     silver_table = os.environ.get("SILVER_TABLE", "local.silver.vessel_position")
+    detection_checkpoint = f"{os.environ['DETECTION_CHECKPOINT_LOCATION']}-test-{uuid.uuid4().hex}"
     detection_config = DetectionConfig(
         coverage=BoundingBox(-34.0, -54.0, -5.0, -32.0),
         min_speed_knots=1.0,
         silence_timeout=timedelta(milliseconds=_SILENCE_TIMEOUT_MS),
     )
 
-    # Trigger continuo (nao `run_once`/`availableNow`): timers de ProcessingTime so sao
-    # reavaliados em micro-batches subsequentes, e o Spark nao dispara um micro-batch
-    # vazio so para checar timers quando `availableNow` nao tem dado novo a processar —
-    # entao um `run_once` isolado nunca expiraria o timer. Em producao (modo continuo,
-    # `main(run_once=False)`) isso nao e problema: o trigger roda periodicamente mesmo
-    # sem dado novo.
+    # Trigger continuo (nao `run_once`/`availableNow`): `_build_detection_query` configura
+    # um `Trigger.ProcessingTime` explicito para este modo, entao a query roda sozinha em
+    # background (thread propria da JVM, iniciada por `.start()`) e o Spark agenda
+    # micro-batches "sem dados novos" periodicamente so para reavaliar os timers
+    # `ProcessingTime` de `_DarkShipDetectionProcessor`. O teste so faz *polling* no
+    # Postgres — nao precisa (nem deve) chamar `processAllAvailable()` em loop: essa
+    # chamada apenas espera pelos offsets ja conhecidos no momento da chamada, sem forcar
+    # novos micro-batches quando nao ha dado novo na fonte.
     query = pipeline._build_detection_query(
         spark,
         silver_table,
-        os.environ["DETECTION_CHECKPOINT_LOCATION"],
+        detection_checkpoint,
         detection_config,
         _SILENCE_TIMEOUT_MS,
         postgres_dsn,
@@ -92,7 +101,6 @@ def test_navio_vigiado_que_silencia_gera_alerta() -> None:
         alert_found = False
         with psycopg.connect(postgres_dsn) as connection:
             while time.monotonic() < deadline:
-                query.processAllAvailable()  # reavalia timers a cada rodada de polling.
                 with connection.cursor() as cursor:
                     cursor.execute("SELECT mmsi FROM dark_ship_alerts WHERE mmsi = %s", (mmsi,))
                     if cursor.fetchone() is not None:
