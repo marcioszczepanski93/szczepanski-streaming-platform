@@ -12,6 +12,7 @@ cantos [[minLat, minLon], [maxLat, maxLon]]).
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
@@ -21,6 +22,8 @@ from websockets.asyncio.client import connect
 from streaming_platform.domain.coverage import BoundingBox
 
 _DEFAULT_URI = "wss://stream.aisstream.io/v0/stream"
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +54,8 @@ async def stream_messages(subscription: AisStreamSubscription) -> AsyncIterator[
     chamador quando a conexao encerra — a reconexao e responsabilidade de quem itera.
     """
     async with connect(subscription.uri) as websocket:
+        logger.info("conectado a %s", subscription.uri)
         await websocket.send(json.dumps(subscription.to_payload()))
+        logger.info("assinatura enviada (bounding_box=%s)", subscription.bounding_box)
         async for raw_text in websocket:
             yield json.loads(raw_text)

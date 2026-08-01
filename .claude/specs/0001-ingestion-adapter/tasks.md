@@ -9,6 +9,6 @@
 - [x] `adapters/kafka_publisher.py` (`KafkaAisEventPublisher`)
 - [x] `composition/ingestion.py::main()` cableado via env vars
 - [x] Definition of Done (ruff, mypy --strict, pytest, lint-imports)
-- [ ] Validar contra a aisstream.io real (API key configurada; tentativa em
-      2026-07-27 interrompida sem log — investigar conexao vs. bounding box
-      restritivo vs. throughput baixo; proxima tentativa com timeout maior)
+- [x] Validar contra a aisstream.io real — 2026-07-30, confirmado via
+      `kafka-console-consumer` no topico `ais.raw` (mensagens reais da Baia de
+      Guanabara/RJ)

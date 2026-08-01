@@ -1,7 +1,10 @@
 # Spec 0006 — Sink PostgreSQL (estado corrente + alertas)
 
-**Status:** em progresso, codigo escrito mas **nao commitado** (working tree sujo
-desde 2026-07-19, ver [[project-working-tree-state]])
+**Status:** em progresso, commitado (`5b836a7`, 2026-07-27). Testes de integracao do
+sink Postgres propriamente ditos (`test_postgres_sink.py`) passaram em 2026-07-30; o
+que ficou pendente/abortado foram os testes de integracao do pipeline completo
+(`test_pipeline_detection_integration.py`), ver [[0005-dark-ship-detection]].
+Deprioritizado por ora.
 
 ## Objetivo
 

@@ -1,7 +1,8 @@
 # Spec 0001 — Ingestion adapter (WebSocket aisstream.io -> Kafka)
 
-**Status:** concluida (commit `d4f3a2a`), exceto conexao real testada (ver
-"Fora de escopo" abaixo)
+**Status:** concluida. Validada contra a aisstream.io real em 2026-07-30: mensagens
+reais (Baia de Guanabara/RJ) confirmadas ponta a ponta no topico `ais.raw` via
+`kafka-console-consumer`.
 
 ## Objetivo
 
@@ -49,8 +50,6 @@ isolamento de backpressure e reconexao com backoff.
 ## Fora de escopo
 
 - Processamento Spark (bronze em diante — [[0002-pipeline-bronze]] e seguintes).
-- Validacao contra a API real da aisstream.io em producao (pendente — API key
-  configurada em `.env`, teste real ainda nao concluido; ver `tasks.md`).
 
 ## Referencias
 

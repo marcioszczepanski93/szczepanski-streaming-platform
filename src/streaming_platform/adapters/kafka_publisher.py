@@ -7,10 +7,14 @@ ordem por embarcacao e paralelismo entre embarcacoes via particionamento do topi
 from __future__ import annotations
 
 import json
+import logging
+from collections.abc import Callable
 from dataclasses import asdict
 from typing import Any, Protocol
 
 from streaming_platform.domain.ais import PositionReport, VesselIdentity
+
+logger = logging.getLogger(__name__)
 
 
 class _KafkaProducerLike(Protocol):
@@ -20,8 +24,23 @@ class _KafkaProducerLike(Protocol):
     depender de infra em execucao.
     """
 
-    def produce(self, topic: str, *, key: bytes, value: bytes) -> None: ...
+    def produce(
+        self,
+        topic: str,
+        *,
+        key: bytes,
+        value: bytes,
+        on_delivery: Callable[[Any, Any], None],
+    ) -> None: ...
     def poll(self, timeout: float) -> int: ...
+
+
+def _log_delivery_failure(err: Any, _msg: Any) -> None:
+    # `confluent_kafka.Producer.produce` e assincrono: nao levanta excecao por falha de
+    # broker (so por fila local cheia, ver `BufferError` abaixo), entao sem este callback
+    # uma falha de entrega (ex.: Kafka fora do ar) fica completamente silenciosa.
+    if err is not None:
+        logger.warning("falha ao entregar mensagem ao Kafka: %s", err)
 
 
 class KafkaAisEventPublisher:
@@ -41,14 +60,24 @@ class KafkaAisEventPublisher:
         encoded_key = str(key).encode("utf-8")
         encoded_value = json.dumps(value).encode("utf-8")
         try:
-            self._producer.produce(self._topic, key=encoded_key, value=encoded_value)
+            self._producer.produce(
+                self._topic,
+                key=encoded_key,
+                value=encoded_value,
+                on_delivery=_log_delivery_failure,
+            )
         except BufferError:
             # Fila local do producer cheia (ADR 0001): drenar entregas pendentes antes
             # de tentar de novo, em vez de bloquear indefinidamente o loop de ingestao
             # que le do WebSocket — e o proprio isolamento de backpressure que justifica
             # o Kafka entre a fonte e o processamento.
             self._producer.poll(1.0)
-            self._producer.produce(self._topic, key=encoded_key, value=encoded_value)
+            self._producer.produce(
+                self._topic,
+                key=encoded_key,
+                value=encoded_value,
+                on_delivery=_log_delivery_failure,
+            )
         self._producer.poll(0)
 
 

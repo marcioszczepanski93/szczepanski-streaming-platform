@@ -20,6 +20,8 @@ from streaming_platform.application.backoff import BackoffPolicy
 from streaming_platform.application.ingestion import run_ingestion_loop
 from streaming_platform.domain.coverage import BoundingBox
 
+logger = logging.getLogger(__name__)
+
 
 def _bounding_box_from_env(value: str) -> BoundingBox:
     min_lat, min_lon, max_lat, max_lon = (float(part) for part in value.split(","))
@@ -37,13 +39,18 @@ def main() -> None:
     def message_source() -> AsyncIterator[dict[str, object]]:
         return stream_messages(subscription)
 
-    producer = Producer({"bootstrap.servers": os.environ["KAFKA_BOOTSTRAP_SERVERS"]})
-    publisher = KafkaAisEventPublisher(
-        producer=producer,
-        topic=os.environ.get("KAFKA_TOPIC_AIS", "ais.raw"),
-    )
+    kafka_bootstrap_servers = os.environ["KAFKA_BOOTSTRAP_SERVERS"]
+    kafka_topic = os.environ.get("KAFKA_TOPIC_AIS", "ais.raw")
+    producer = Producer({"bootstrap.servers": kafka_bootstrap_servers})
+    publisher = KafkaAisEventPublisher(producer=producer, topic=kafka_topic)
     backoff = BackoffPolicy(base_seconds=1.0, max_seconds=60.0)
 
+    logger.info(
+        "iniciando ingestion: bounding_box=%s kafka_bootstrap_servers=%s kafka_topic=%s",
+        subscription.bounding_box,
+        kafka_bootstrap_servers,
+        kafka_topic,
+    )
     asyncio.run(run_ingestion_loop(message_source, publisher, backoff))
 
 

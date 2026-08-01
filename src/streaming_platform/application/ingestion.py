@@ -48,12 +48,19 @@ async def run_ingestion_loop(
     """
     attempt = 0
     while True:
+        logger.info("conectando a fonte de mensagens AIS (tentativa %d)", attempt)
+        received = 0
         try:
             async for raw in message_source():
                 # Reseta ao receber qualquer mensagem (prova de conexao viva), nao so ao
                 # parsear com sucesso — senao uma sequencia de mensagens malformadas
                 # deixaria o backoff crescendo com base em tentativas ja resolvidas.
                 attempt = 0
+                received += 1
+                if received == 1:
+                    logger.info("primeira mensagem recebida da fonte AIS")
+                elif received % 100 == 0:
+                    logger.info("%d mensagens recebidas nesta conexao", received)
                 try:
                     ingest_raw_message(raw, publisher)
                 except AisParseError:

@@ -39,15 +39,14 @@ livre apos a palavra-chave — nao inventar um quinto status para isso.
 
 | Spec | Status | Descricao |
 |---|---|---|
-| [0001-ingestion-adapter](0001-ingestion-adapter/spec.md) | concluida* | WebSocket aisstream.io -> Kafka |
+| [0001-ingestion-adapter](0001-ingestion-adapter/spec.md) | concluida | WebSocket aisstream.io -> Kafka |
 | [0002-pipeline-bronze](0002-pipeline-bronze/spec.md) | concluida | Kafka -> Iceberg bronze (schema enforcement + dead-letter) |
 | [0003-pipeline-silver](0003-pipeline-silver/spec.md) | concluida | Dedup + watermark + enriquecimento estatico |
-| [0004-pipeline-gold](0004-pipeline-gold/spec.md) | concluida** | Agregacoes por janela/zona |
-| [0005-dark-ship-detection](0005-dark-ship-detection/spec.md) | em progresso (nao commitado) | Deteccao stateful de navio no escuro |
-| [0006-postgres-sink](0006-postgres-sink/spec.md) | em progresso (nao commitado) | Sink idempotente PostgreSQL |
+| [0004-pipeline-gold](0004-pipeline-gold/spec.md) | concluida* | Agregacoes por janela/zona |
+| [0005-dark-ship-detection](0005-dark-ship-detection/spec.md) | em progresso (commitado `5b836a7`, integration test deprioritizado) | Deteccao stateful de navio no escuro |
+| [0006-postgres-sink](0006-postgres-sink/spec.md) | em progresso (commitado `5b836a7`, sink validado; integration test do pipeline deprioritizado) | Sink idempotente PostgreSQL |
 
-\* pendente validacao contra a aisstream.io real.
-\*\* pendente metrica "aproximacoes de porto" (fora de escopo, ver spec).
+\* pendente metrica "aproximacoes de porto" (fora de escopo, ver spec).
 
 ## Roadmap (fases do MVP)
 

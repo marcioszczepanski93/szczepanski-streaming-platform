@@ -1,7 +1,12 @@
 # Spec 0005 — Deteccao stateful de navio no escuro
 
-**Status:** em progresso, codigo escrito mas **nao commitado** (working tree sujo
-desde 2026-07-19, ver [[project-working-tree-state]])
+**Status:** em progresso, commitado (`5b836a7`, 2026-07-27). Tentativa de rodar os
+testes de integracao em 2026-07-30 abortada pelo usuario apos >10min num unico teste
+(`bronze`) sem terminar — ambiente Spark local sub-provisionado ou lento demais nesta
+maquina, causa nao investigada a fundo. Deprioritizado por ora; MVP ja validado
+manualmente (ingestion real ponta a ponta, DoD unitaria verde). Retomar quando houver
+tempo pra investigar o timeout, ou rodar teste a teste com timeout curto pra achar o
+gargalo exato.
 
 ## Objetivo
 
