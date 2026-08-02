@@ -1,0 +1,34 @@
+version: 2
+
+models:
+  - name: mart_zone_traffic_daily
+    description: >
+      Trafego diario por zona: `vessel_count` somado e `avg_speed_over_ground`
+      ponderado pela contagem de veiculos de cada janela de origem. Grain:
+      zona (lat/lon) + dia (`ingestion_date`).
+    columns:
+      - name: zone_day_key
+        description: "Chave surrogate da grain (zone_latitude + zone_longitude + ingestion_date), usada so para o teste de unicidade."
+        tests:
+          - not_null
+          - unique
+      - name: zone_latitude
+        description: "Latitude da grade de zona."
+        tests:
+          - not_null
+      - name: zone_longitude
+        description: "Longitude da grade de zona."
+        tests:
+          - not_null
+      - name: ingestion_date
+        description: "Dia de agregacao."
+        tests:
+          - not_null
+      - name: vessel_count
+        description: "Soma de `vessel_count` das janelas do dia na zona."
+        tests:
+          - not_null
+      - name: avg_speed_over_ground
+        description: "Media de `avg_speed_over_ground` ponderada por `vessel_count` de cada janela."
+        tests:
+          - not_null

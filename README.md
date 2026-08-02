@@ -51,7 +51,8 @@ docker compose up -d         # Kafka KRaft, Spark (master + 2 workers), MinIO, P
 
 ## Estado
 
-Ingestao (WebSocket -> Kafka) e o pipeline Spark completo (bronze/silver/gold)
-implementados e testados. Deteccao stateful de navio no escuro e sink PostgreSQL
-em andamento — ver [`.claude/specs/README.md`](.claude/specs/README.md) para o
-status por fatia e o roadmap das proximas fases (dbt, Airflow, FastAPI + mapa).
+Ingestao (WebSocket -> Kafka), o pipeline Spark completo (bronze/silver/gold) e
+os marts dbt sobre o gold implementados e testados. Deteccao stateful de navio
+no escuro e sink PostgreSQL em andamento — ver
+[`.claude/specs/README.md`](.claude/specs/README.md) para o status por fatia e
+o roadmap das proximas fases (Airflow, FastAPI + mapa).

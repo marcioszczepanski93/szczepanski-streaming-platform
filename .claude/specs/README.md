@@ -45,6 +45,7 @@ livre apos a palavra-chave — nao inventar um quinto status para isso.
 | [0004-pipeline-gold](0004-pipeline-gold/spec.md) | concluida* | Agregacoes por janela/zona |
 | [0005-dark-ship-detection](0005-dark-ship-detection/spec.md) | em progresso (commitado `5b836a7`, integration test deprioritizado) | Deteccao stateful de navio no escuro |
 | [0006-postgres-sink](0006-postgres-sink/spec.md) | em progresso (commitado `5b836a7`, sink validado; integration test do pipeline deprioritizado) | Sink idempotente PostgreSQL |
+| [0007-dbt-gold](0007-dbt-gold/spec.md) | concluida | dbt (staging + mart) sobre `local.gold.traffic_metrics` via DuckDB |
 
 \* pendente metrica "aproximacoes de porto" (fora de escopo, ver spec).
 

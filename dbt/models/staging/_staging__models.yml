@@ -1,0 +1,36 @@
+version: 2
+
+models:
+  - name: stg_traffic_metrics
+    description: >
+      1:1 com `source('gold', 'traffic_metrics')`, sem redefinir schema — so
+      seleciona as colunas ja produzidas pelo pipeline gold.
+    columns:
+      - name: window_start
+        description: "Inicio da janela de agregacao."
+        tests:
+          - not_null
+      - name: window_end
+        description: "Fim da janela de agregacao."
+        tests:
+          - not_null
+      - name: zone_latitude
+        description: "Latitude da grade de zona."
+        tests:
+          - not_null
+      - name: zone_longitude
+        description: "Longitude da grade de zona."
+        tests:
+          - not_null
+      - name: vessel_count
+        description: "Contagem aproximada (MMSIs distintos) na janela/zona."
+        tests:
+          - not_null
+      - name: avg_speed_over_ground
+        description: "Velocidade media sobre o solo (nos) na janela/zona."
+        tests:
+          - not_null
+      - name: ingestion_date
+        description: "Data de particao, derivada de window_start."
+        tests:
+          - not_null

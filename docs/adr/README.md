@@ -15,3 +15,5 @@ Formato: Contexto -> Decisao -> Alternativas consideradas -> Consequencias
 - [0007 — Enriquecimento estatico via join stream-static stateful](0007-enriquecimento-estatico-join.md)
 - [0008 — Exactly-once por checkpoint e sink idempotente](0008-exactly-once-checkpoint-sink-idempotente.md)
 - [0009 — Hexagonal sobre Spark](0009-hexagonal-sobre-spark.md)
+- [0010 — Zona geografica como grade lat/lon arredondada](0010-zona-como-grade-geografica.md)
+- [0011 — dbt-duckdb como motor de leitura do gold Iceberg](0011-dbt-duckdb-sobre-iceberg.md)

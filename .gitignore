@@ -29,3 +29,8 @@ data/
 
 # Editor
 .vscode/
+
+# dbt (artefatos locais)
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/

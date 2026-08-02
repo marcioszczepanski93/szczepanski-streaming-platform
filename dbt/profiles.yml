@@ -1,0 +1,15 @@
+streaming_platform_gold:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "target/gold.duckdb"
+      extensions:
+        - httpfs
+        - iceberg
+      settings:
+        s3_endpoint: "{{ env_var('MINIO_ENDPOINT') | replace('http://', '') | replace('https://', '') }}"
+        s3_access_key_id: "{{ env_var('MINIO_ROOT_USER') }}"
+        s3_secret_access_key: "{{ env_var('MINIO_ROOT_PASSWORD') }}"
+        s3_use_ssl: false
+        s3_url_style: "path"

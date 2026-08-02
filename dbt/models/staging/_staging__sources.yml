@@ -1,0 +1,31 @@
+version: 2
+
+sources:
+  - name: gold
+    description: >
+      Camada gold do lakehouse Iceberg (catalogo `local`, tipo `hadoop` — ADR 0004),
+      produzida pelo pipeline Spark fora do dbt. Ver spec 0004-pipeline-gold.
+    schema: main
+    tables:
+      - name: traffic_metrics
+        description: >
+          Agregacoes de trafego por janela de 5 minutos e zona geografica (grade
+          lat/lon, ADR 0010). Lida via `iceberg_scan` por path (ADR 0011), sem
+          catalogo REST.
+        meta:
+          external_location: "iceberg_scan('{{ env_var('ICEBERG_WAREHOUSE') | replace('s3a://', 's3://') }}/gold/traffic_metrics')"
+        columns:
+          - name: window_start
+            description: "Inicio da janela de agregacao."
+          - name: window_end
+            description: "Fim da janela de agregacao."
+          - name: zone_latitude
+            description: "Latitude da grade de zona."
+          - name: zone_longitude
+            description: "Longitude da grade de zona."
+          - name: vessel_count
+            description: "Contagem aproximada (MMSIs distintos) na janela/zona."
+          - name: avg_speed_over_ground
+            description: "Velocidade media sobre o solo (nos) na janela/zona."
+          - name: ingestion_date
+            description: "Data de particao, derivada de window_start."
